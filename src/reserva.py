@@ -5,7 +5,7 @@ Autor: Jennifer Perdomo (Líder del equipo - Curso Programación 213023, UNAD)
 
 from src.cliente import Cliente
 from src.entidad_base import EntidadSistema
-from src.excepciones import DatoInvalidoError, OperacionNoPermitidaError
+from src.excepciones import DatoInvalidoError, OperacionNoPermitidaError, ReservaInvalidaError
 from src.logger import obtener_logger
 from src.servicios import Servicio
 
@@ -57,6 +57,7 @@ class Reserva(EntidadSistema):
         self.__horas: float = float(horas)
         self.__estado: str = "PENDIENTE"
         self.__costo_total: float = 0.0
+        self.__motivo_cancelacion: str | None = None
 
         logger.info(
             "Reserva [%s] creada en estado %s para cliente '%s' y servicio '%s'.",
@@ -90,6 +91,11 @@ class Reserva(EntidadSistema):
     def costo_total(self) -> float:
         """Retorna el costo total calculado de la reserva."""
         return self.__costo_total
+
+    @property
+    def motivo_cancelacion(self) -> str | None:
+        """Retorna el motivo registrado al cancelar la reserva, si aplica."""
+        return self.__motivo_cancelacion
 
     def confirmar_reserva(self, descuento: float = 0.0) -> float:
         """Confirma la reserva calculando su costo total con descuento opcional.
@@ -137,12 +143,85 @@ class Reserva(EntidadSistema):
         )
 
     # ==========================================================================
-    # TODO - INTEGRANTE 4: Implementar cancelar_reserva(self, motivo: str)
-    # Instrucciones para el Integrante 4:
-    # 1. Validar que `motivo` no esté vacío (mínimo 5 caracteres), lanzando DatoInvalidoError.
-    # 2. Validar transiciones de estado permitidas:
-    #    - No permitir cancelar una reserva ya CANCELADA (lanzar OperacionNoPermitidaError).
-    #    - Si estaba CONFIRMADA, registrar posible penalización o liberación del servicio.
-    # 3. Cambiar `self.__estado = "CANCELADA"`, almacenar `self.__motivo_cancelacion`
-    #    y registrar el evento con `logger.warning(...)`.
+    # TODO - INTEGRANTE 4: Julian Andres Meneses Plaza
+    # Implementar cancelar_reserva(self, motivo: str)
     # ==========================================================================
+    def cancelar_reserva(self, motivo: str) -> bool:
+        """Cancela la reserva validando el motivo, el estado actual y el registro de auditoría.
+
+        Args:
+            motivo: Justificación de la cancelación (mínimo 5 caracteres).
+
+        Returns:
+            ``True`` si la reserva pasa correctamente al estado ``CANCELADA``.
+        """
+        estado_previo = self.__estado
+        era_confirmada = estado_previo == "CONFIRMADA"
+
+        try:
+            if not isinstance(motivo, str) or len(motivo.strip()) < 5:
+                raise DatoInvalidoError(
+                    "El motivo de cancelación es obligatorio y debe tener al menos 5 caracteres.",
+                    codigo_error="FJ-305",
+                )
+
+            if self.__estado == "CANCELADA":
+                raise OperacionNoPermitidaError(
+                    f"La reserva [{self.id_entidad}] ya se encuentra CANCELADA.",
+                    codigo_error="FJ-403",
+                )
+
+            if self.__estado not in ESTADOS_VALIDOS:
+                raise OperacionNoPermitidaError(
+                    f"Estado '{self.__estado}' no válido para cancelar la reserva [{self.id_entidad}].",
+                    codigo_error="FJ-404",
+                )
+
+            motivo_limpio = motivo.strip()
+            self.__estado = "CANCELADA"
+            self.__motivo_cancelacion = motivo_limpio
+
+        except (DatoInvalidoError, OperacionNoPermitidaError) as exc:
+            logger.error(
+                "Fallo al cancelar reserva [%s] desde estado '%s': %s",
+                self.id_entidad,
+                estado_previo,
+                exc,
+            )
+            raise
+
+        except Exception as exc:
+            logger.error(
+                "Error inesperado al cancelar reserva [%s]: %s",
+                self.id_entidad,
+                exc,
+            )
+            raise ReservaInvalidaError(
+                f"No fue posible procesar la cancelación de la reserva [{self.id_entidad}].",
+                codigo_error="FJ-305",
+            ) from exc
+
+        else:
+            if era_confirmada:
+                logger.warning(
+                    "Reserva [%s] CANCELADA tras estar CONFIRMADA (posible penalización/liberación de servicio '%s'). Motivo: %s",
+                    self.id_entidad,
+                    self.__servicio.nombre_servicio,
+                    self.__motivo_cancelacion,
+                )
+            else:
+                logger.warning(
+                    "Reserva [%s] CANCELADA desde estado '%s' para servicio '%s'. Motivo: %s",
+                    self.id_entidad,
+                    estado_previo,
+                    self.__servicio.nombre_servicio,
+                    self.__motivo_cancelacion,
+                )
+            return True
+
+        finally:
+            logger.info(
+                "Auditoría de cancelación ejecutada en reserva [%s] (estado actual: %s).",
+                self.id_entidad,
+                self.__estado,
+            )
